@@ -1,4 +1,4 @@
-# Nothing AI
+# Noting AI
 
 **Speak freely. Think clearly. Keep everything.**
 
