@@ -29,6 +29,12 @@ A quiet voice notebook. It's an installable web app (PWA) that looks like a type
 
 Keyboard (desktop): `R` record · `N` notes · `A` ask · `/` search · `,` settings. While recording: `space` pauses or resumes, `. , ? !` add punctuation, `Enter` starts a new line or item, `1` `-` `[` `H` `Q` set the structure, and `Backspace` undoes.
 
+## Run locally
+
+```bash
+python3 -m http.server 8000   # then open http://localhost:8000 in Chrome or Edge
+```
+
 ## Stack
 
 Plain HTML, CSS and ES modules. There's no build step, so it deploys as-is to GitHub Pages.
