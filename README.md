@@ -40,4 +40,6 @@ python3 -m http.server 8000   # then open http://localhost:8000 in Chrome or Edg
 Plain HTML, CSS and ES modules. There's no build step, so it deploys as-is to GitHub Pages.
 `js/speech.js` (dictation model) · `js/editor.js` (block editor) · `js/ai.js` (Gemini) · `js/tts.js` + `js/kokoro-worker.js` (read aloud) · `js/wave.js` (waveform) · `js/main.js` (screens).
 
+Live at https://pankqx.github.io/notingai/
+
 Built by K S Pankaj.
