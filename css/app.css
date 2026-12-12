@@ -1,5 +1,5 @@
 /* ==========================================================================
-   NOTHING AI — typewriter × zen paper × dot-matrix
+   NOTEENG AI — typewriter × zen paper × dot-matrix
    Rule zero: no rounded rectangles. Ever.
    ========================================================================== */
 :root {
@@ -257,6 +257,7 @@ main#view { padding: 0 16px calc(var(--bottom) + var(--safe-b) + 28px); min-heig
 .studio > * { padding-left: 16px; padding-right: 16px; }
 .st-head { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; height: 52px; border-bottom: 1px solid var(--rule); }
 .rec-state { display: flex; align-items: center; gap: 10px; font: 500 11px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; }
+.eng { font: 500 10px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--red); padding: 8px 4px; border-bottom: 1px dotted var(--red); }
 .rec-sq { width: 10px; height: 10px; background: var(--ink-3); }
 .studio.live .rec-sq { background: var(--red); animation: pulse 1.6s var(--ease) infinite; }
 .studio.paused .rec-sq { background: var(--ink); animation: none; }

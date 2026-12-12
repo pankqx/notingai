@@ -1,10 +1,12 @@
-// Nothing AI — app shell, router and screens.
+// Noteeng AI — app shell, router and screens.
 import * as store from './store.js';
 import { getSettings, setSetting } from './store.js';
 import { blk, clone, esc, renderStatic, plainText, toMarkdown, wordCount, sanitize } from './blocks.js';
 import { Dictation, speechSupported, COMMAND_HELP } from './speech.js';
 import { BlockEditor } from './editor.js';
 import { DotWave } from './wave.js';
+import { MicListener } from './listen.js';
+import { pickEngine, fallbackEngine, transcribe, loadOffline, offlineState, ENGINE_LABEL } from './stt.js';
 import * as ai from './ai.js';
 import { reader, deviceVoices, NEURAL_VOICES, GEMINI_VOICES, loadNeural, neuralStatus } from './tts.js';
 import { $, $$, icon, dotSVG, dotGrid, wordmark, toast, fmtDate, fmtTime, fmtDur, ago, pad, confirmSheet, download, seal } from './ui.js';
@@ -54,7 +56,7 @@ async function seed() {
   const notes = await store.allNotes();
   if (!notes.length) {
     const n = store.newNote({
-      title: 'How to talk to Nothing AI', tags: ['guide'], pinned: true, duration: 0,
+      title: 'How to talk to Noteeng AI', tags: ['guide'], pinned: true, duration: 0,
       blocks: [
         blk('p', 'Tap the red button and just talk. While you speak, tap a symbol on the dock — it lands exactly where you are in the sentence.'),
         blk('h', 'Lists, while you speak'),
@@ -93,7 +95,7 @@ function runLoader() {
     };
     $('#ldSkip').onclick = finish; L.onclick = finish;
     if (calm) { setTimeout(finish, 250); return; }
-    const { w, h, dots } = dotGrid('NOTHING');
+    const { w, h, dots } = dotGrid('NOTEENG');
     const u = 10, r = 3.2;
     const svg = $('#ldMatrix');
     svg.setAttribute('viewBox', `-4 -4 ${(w - 1) * u + 8} ${(h - 1) * u + 8}`);
@@ -185,7 +187,7 @@ async function Home() {
     <div class="mast"><span>Vol. 01 — <b>${fmtDate(now, true)}</b></span><span>${notes.length} ${notes.length === 1 ? 'note' : 'notes'} · on this device</span></div>
     <div class="hero">
       <div class="stagger">
-        <p class="eyebrow">Nothing AI · a voice notebook</p>
+        <p class="eyebrow">Noteeng AI · a voice notebook</p>
         <h1 class="display">Your thoughts,<br><em>without interruption<span class="redot">.</span></em></h1>
         <p class="lede">Capture the moment. We'll organize the rest.</p>
         <div class="cta">
@@ -235,21 +237,20 @@ const CHIP_KEYS = { '.': ['punct', '.'], ',': ['punct', ','], '?': ['punct', '?'
 async function Record(params) {
   const s = getSettings();
   const appendTo = params.note ? await store.getNote(params.note) : null;
-  const S = { state: 'idle', elapsed: 0, t0: 0, stream: null, ac: null, mr: null, chunks: [], timer: 0 };
-  const noShare = localStorage.getItem('nai.nomicshare') === '1';
+  const S = { state: 'idle', elapsed: 0, t0: 0, stream: null, ac: null, an: null, mr: null, chunks: [], timer: 0, engine: pickEngine(speechSupported), listener: null, speaking: false, switched: false, voiceMs: 0, watch: 0 };
+  const isAndroid = /Android/i.test(navigator.userAgent);
 
   view.innerHTML = `<section class="studio idle enter" id="studio">
     <div class="st-head">
       <a class="iconbtn" href="${appendTo ? '#/note/' + appendTo.id : '#/'}" aria-label="Back">${icon('back')}</a>
-      <div class="rec-state"><span class="rec-sq"></span><span id="recLabel">Ready</span></div>
+      <div class="rec-state"><span class="rec-sq"></span><span id="recLabel">Ready</span><button class="eng" id="engBtn" title="Change speech engine"></button></div>
       <button class="iconbtn" id="helpBtn" aria-label="Spoken commands" title="Spoken commands">${icon('ask')}</button>
     </div>
     <div class="st-wave">
       <canvas id="waveC"></canvas>
       <div class="bigtime" id="bigTime">00:00<span class="ms">.0</span></div>
-      <div class="hint" id="recHint">${appendTo ? 'Adding to “' + esc(titleOf(appendTo)) + '”' : 'Tap record · speak · tap symbols as you go'} · ${esc(s.lang.toUpperCase())}</div>
+      <div class="hint" id="recHint"></div>
     </div>
-    ${speechSupported ? '' : `<div class="notice">Live speech-to-text isn’t available in this browser. Use Chrome or Edge (Android / desktop) or Safari. <a href="#" id="typeInstead" style="text-decoration:underline">Write instead →</a></div>`}
     <div class="st-doc" id="stDoc">
       <div class="label"><span>Live transcript</span><span id="wc">0 words</span></div>
       <div class="doc" id="live" aria-live="polite"></div>
@@ -279,17 +280,29 @@ async function Record(params) {
   const initialIds = new Set(dict.blocks.map(b => b.id));
   const live = $('#live');
   const stDoc = $('#stDoc');
+  const chunked = () => S.engine !== 'browser';
+
+  let hintMsg = '';
+  function paintHint() {
+    if (!studio.isConnected) return;
+    const base = chunked() && S.state !== 'idle' ? 'Words appear after each pause — keep talking naturally' : appendTo ? 'Adding to “' + esc(titleOf(appendTo)) + '”' : 'Tap record · speak · tap symbols as you go';
+    $('#recHint').innerHTML = hintMsg || `${base} · ${esc(s.lang.toUpperCase())}`;
+    $('#engBtn').textContent = '· ' + ENGINE_LABEL[S.engine];
+  }
 
   function paint() {
+    if (!studio.isConnected) return; // late transcripts can arrive after leaving the screen
     const showFrom = appendTo ? Math.max(0, dict.blocks.length - 6) : 0; // in append mode keep context short
-    live.innerHTML = renderStatic(dict.blocks.slice(showFrom), { interim: dict.interim, caret: S.state === 'live' });
-    $('#wc').textContent = wordCount(dict.blocks) + ' words';
+    let interim = dict.interim;
+    if (chunked() && S.state !== 'idle') interim = S.speaking ? '· · ·' : dict.pending ? 'transcribing…' : '';
+    live.innerHTML = renderStatic(dict.blocks.slice(showFrom), { interim, caret: S.state === 'live' });
+    $('#wc').textContent = wordCount(dict.blocks) + ' words' + (dict.pending ? ` · ${dict.pending} in progress` : '');
     stDoc.scrollTop = stDoc.scrollHeight;
     const cur = dict.cur.type;
     $$('.chip', studio).forEach(c => c.classList.toggle('on', c.dataset.k === 'act' && c.dataset.v === cur && cur !== 'p'));
     const ol = $('.chip[data-v=ol] b', studio); ol.textContent = dict.nextLabel() + '.';
   }
-  paint();
+  paint(); paintHint();
 
   function setState(st) {
     S.state = st;
@@ -305,33 +318,53 @@ async function Record(params) {
 
   function tickTime() {
     const ms = S.elapsed + (S.state === 'live' ? performance.now() - S.t0 : 0);
-    const sec = ms / 1000;
-    $('#bigTime').innerHTML = `${fmtDur(sec)}<span class="ms">.${Math.floor((ms % 1000) / 100)}</span>`;
+    $('#bigTime').innerHTML = `${fmtDur(ms / 1000)}<span class="ms">.${Math.floor((ms % 1000) / 100)}</span>`;
   }
 
-  async function openMic() {
-    if (!s.keepAudio || localStorage.getItem('nai.nomicshare') === '1') return;
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  // ---------- microphone ----------
+  async function getStream() {
+    return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  }
+  function startRecorder(stream) {
+    if (!s.keepAudio || appendTo || !window.MediaRecorder || S.mr) return;
+    try {
+      const mime = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm'].find(m => MediaRecorder.isTypeSupported?.(m));
+      S.mr = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+      S.chunks = [];
+      S.mr.ondataavailable = e => e.data.size && S.chunks.push(e.data);
+      S.mr.start(1000);
+    } catch { S.mr = null; }
+  }
+  // browser engine: mic only for the waveform. Android can't share the mic with its recognizer.
+  async function openWaveMic() {
+    if (isAndroid || !s.keepAudio || localStorage.getItem('nai.nomicshare') === '1') return;
+    const stream = await getStream();
     S.stream = stream;
-    const ac = new (window.AudioContext || window.webkitAudioContext)();
-    S.ac = ac;
-    const src = ac.createMediaStreamSource(stream);
-    const an = ac.createAnalyser(); an.fftSize = 1024; an.smoothingTimeConstant = 0.6;
-    src.connect(an); wave.attach(an);
-    if (window.MediaRecorder && !appendTo) {
-      try {
-        const mime = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm'].find(m => MediaRecorder.isTypeSupported?.(m));
-        S.mr = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
-        S.chunks = [];
-        S.mr.ondataavailable = e => e.data.size && S.chunks.push(e.data);
-        S.mr.start(1000);
-      } catch { S.mr = null; }
-    }
+    S.ac = new (window.AudioContext || window.webkitAudioContext)();
+    const src = S.ac.createMediaStreamSource(stream);
+    S.an = S.ac.createAnalyser(); S.an.fftSize = 1024; S.an.smoothingTimeConstant = 0.6;
+    src.connect(S.an); wave.attach(S.an);
+    startRecorder(stream);
+  }
+  // chunk engines: our own listener captures and segments the audio
+  async function openListener() {
+    if (S.listener) return;
+    const L = new MicListener({
+      ...(S.engine === 'gemini' ? { minSpeechMs: 3500, pauseMs: 700, longPauseMs: 1600, maxMs: 20000 } : { minSpeechMs: 1200, pauseMs: 600, longPauseMs: 1200, maxMs: 14000 }),
+      onSpeech: sp => { S.speaking = sp; paint(); },
+      onSegment: pcm => dict.enqueue(transcribe(pcm, S.engine, { lang: s.lang, context: dict.contextText(), onNotice: m => toast(m) })),
+    });
+    if (S.ac) { try { S.ac.close(); } catch {} S.ac = null; }
+    await L.open(S.stream || undefined);
+    S.stream = L.stream; S.listener = L;
+    wave.attach(L.analyser);
+    startRecorder(L.stream);
   }
   function closeMic() {
+    if (S.listener) { S.listener.close(); S.listener = null; }
     try { S.stream && S.stream.getTracks().forEach(t => t.stop()); } catch {}
     try { S.ac && S.ac.close(); } catch {}
-    S.stream = null; S.ac = null; wave.analyser = null;
+    S.stream = null; S.ac = null; S.an = null; wave.analyser = null;
   }
   function stopRecorder() {
     return new Promise(res => {
@@ -341,43 +374,93 @@ async function Record(params) {
     });
   }
 
-  function onErr(err) {
-    if (err === 'audio-capture' && S.stream) {
-      // this device can't share the mic between recognition and the waveform — fall back gracefully
-      if (S.mr) { try { S.mr.stop(); } catch {} S.mr = null; S.chunks = []; }
-      closeMic(); localStorage.setItem('nai.nomicshare', '1');
-      toast('Mic can’t be shared here — waveform now follows your voice. Audio won’t be kept.');
-      return;
+  async function prepareOffline() {
+    if (S.engine !== 'offline' || offlineState() === 'ready') return;
+    const onP = e => { hintMsg = `Downloading offline speech model · ${e.detail}% — your words are being kept meanwhile`; paintHint(); };
+    document.addEventListener('stt-progress', onP);
+    try { await loadOffline(); hintMsg = ''; }
+    catch (e) { hintMsg = 'Offline model couldn’t load: ' + esc(String(e.message).slice(0, 80)); toast('Offline speech model failed to load. Add a Gemini key in Settings for cloud transcription.', 'err'); }
+    document.removeEventListener('stt-progress', onP); paintHint();
+  }
+
+  async function runEngine() {
+    if (S.engine === 'browser') { dict.start(); return; }
+    await openListener();
+    prepareOffline();
+  }
+
+  // Browser speech failed or went silent → keep recording with a chunk engine, no words lost.
+  async function switchEngine(to, why) {
+    if (S.engine === to) return;
+    const from = S.engine;
+    if (from === 'browser') { dict.flushInterim(); dict.abort(); }
+    S.engine = to; S.switched = true;
+    if (from === 'browser' && why) localStorage.setItem('nai.sttBroken', '1');
+    paintHint();
+    if (why) toast(`${why} Switched to ${ENGINE_LABEL[to]} transcription — keep talking.`);
+    if (S.state === 'live' || S.state === 'paused') {
+      try { await runEngine(); if (S.state === 'paused') S.listener?.pause(); }
+      catch (e) { toast('Microphone unavailable: ' + e.message, 'err'); }
     }
-    const msg = {
-      'not-allowed': 'Microphone permission is blocked — allow it in your browser settings.',
-      'service-not-allowed': 'Speech service not allowed in this browser.',
-      network: 'Speech recognition needs an internet connection.',
-      'language-not-supported': 'This language isn’t supported here — change it in Settings.',
-      unstable: 'Speech recognition keeps stopping. Tap Resume to continue.',
-      unsupported: 'Speech recognition isn’t supported in this browser.',
-      'audio-capture': 'No microphone found.',
-    }[err] || 'Speech error: ' + err;
-    toast(msg, 'err');
-    if (['not-allowed', 'service-not-allowed', 'unsupported', 'audio-capture'].includes(err) && S.state === 'live') { S.elapsed += performance.now() - S.t0; setState(S.elapsed > 0 ? 'paused' : 'idle'); }
-    if (err === 'unstable' && S.state === 'live') { S.elapsed += performance.now() - S.t0; dict.pause(); setState('paused'); }
+  }
+
+  function onErr(err) {
+    if (S.engine !== 'browser' || S.state === 'idle') return;
+    if (err === 'not-allowed' && !S.stream) { toast('Microphone permission is blocked — allow it in your browser’s site settings.', 'err'); }
+    const why = {
+      network: 'This browser’s speech service isn’t reachable.',
+      'service-not-allowed': 'This browser doesn’t allow its speech service.',
+      'not-allowed': 'This browser blocked its speech service.',
+      'language-not-supported': 'This browser can’t do ' + s.lang + '.',
+      'audio-capture': 'The browser recognizer couldn’t use the mic.',
+      unstable: 'Browser speech kept stopping.',
+      'start-failed': 'Browser speech wouldn’t start.',
+      unsupported: 'This browser has no speech recognition.',
+    }[err] || `Browser speech error (${err}).`;
+    switchEngine(fallbackEngine(), why);
+  }
+
+  // Watchdog: browser recognizers sometimes stop delivering words without any error.
+  function watchdog() {
+    if (S.state !== 'live' || S.engine !== 'browser') return;
+    const now = Date.now();
+    if (S.an) {
+      const b = new Uint8Array(S.an.fftSize); S.an.getByteTimeDomainData(b);
+      let x = 0; for (const v of b) x += ((v - 128) / 128) ** 2;
+      if (Math.sqrt(x / b.length) > 0.03) S.voiceMs += 500;
+      if (dict.lastResult > now - 1500) S.voiceMs = 0;
+      if (S.voiceMs > 5000) return switchEngine(fallbackEngine(), 'Your mic hears you, but browser speech returned nothing.');
+    }
+    if (dict.speechAt && !(dict.lastResult > dict.speechAt) && now - dict.speechAt > 8000) return switchEngine(fallbackEngine(), 'Browser speech stopped returning words.');
   }
 
   async function start() {
-    if (!speechSupported) return toast('Speech-to-text isn’t supported in this browser', 'err');
-    try { await openMic(); }
-    catch (e) {
-      if (e.name === 'NotAllowedError') return toast('Microphone permission is blocked — allow it to record.', 'err');
+    try {
+      if (S.engine === 'browser') await openWaveMic();
+      await runEngine();
+    } catch (e) {
       closeMic();
+      if (e.name === 'NotAllowedError') return toast('Microphone permission is blocked — allow it to record.', 'err');
+      if (e.name === 'NotFoundError') return toast('No microphone found.', 'err');
+      if (S.engine === 'browser') dict.start(); else return toast('Couldn’t start the microphone: ' + e.message, 'err');
     }
-    dict.start();
-    S.t0 = performance.now(); S.elapsed = 0;
+    S.t0 = performance.now(); S.elapsed = 0; S.voiceMs = 0;
     S.timer = setInterval(tickTime, 100);
-    setState('live');
+    S.watch = setInterval(watchdog, 500);
+    setState('live'); paintHint();
   }
   function pause() {
-    if (S.state === 'live') { S.elapsed += performance.now() - S.t0; dict.pause(); try { S.mr?.pause(); } catch {} setState('paused'); }
-    else if (S.state === 'paused') { S.t0 = performance.now(); dict.resume(); try { S.mr?.resume(); } catch {} setState('live'); }
+    if (S.state === 'live') {
+      S.elapsed += performance.now() - S.t0;
+      if (chunked()) S.listener?.pause(); else dict.pause();
+      try { S.mr?.pause(); } catch {}
+      setState('paused');
+    } else if (S.state === 'paused') {
+      S.t0 = performance.now(); S.voiceMs = 0;
+      if (chunked()) S.listener?.resume(); else dict.resume();
+      try { S.mr?.resume(); } catch {}
+      setState('live');
+    }
     tickTime();
   }
 
@@ -385,13 +468,21 @@ async function Record(params) {
     if (S.state === 'idle' || S.state === 'finishing') return null;
     if (S.state === 'live') S.elapsed += performance.now() - S.t0;
     setState('finishing');
-    clearInterval(S.timer);
+    clearInterval(S.timer); clearInterval(S.watch);
+    if (chunked()) {
+      S.listener?.flush();
+      if (dict.pending) { hintMsg = 'Finishing the last words…'; paintHint(); }
+      await dict.idle(silent ? 8000 : 40000);
+    }
     await dict.stop();
     const blob = await stopRecorder();
     closeMic();
     const blocks = dict.result();
     const duration = Math.round(S.elapsed / 1000);
-    if (!blocks.length) { if (!silent) { toast('Nothing was captured — try again'); setState('idle'); } return null; }
+    if (!blocks.length) {
+      if (!silent) { hintMsg = ''; paintHint(); toast(chunked() ? 'No speech was heard — check the mic level in your system settings.' : 'Nothing was captured — try again'); setState('idle'); }
+      return null;
+    }
     let note;
     if (appendTo) {
       note = await store.getNote(appendTo.id);
@@ -418,22 +509,41 @@ async function Record(params) {
   async function discard() {
     if (S.state === 'idle') return;
     if (!(await confirmSheet('Discard this recording?', 'The words captured so far will be lost.', 'Discard', true))) return;
-    clearInterval(S.timer); dict.abort(); await stopRecorder(); closeMic();
+    clearInterval(S.timer); clearInterval(S.watch); dict.abort(); await stopRecorder(); closeMic();
     toast('Discarded');
     go(appendTo ? '#/note/' + appendTo.id : '#/');
+  }
+
+  function chooseEngine() {
+    const opts = [
+      ['browser', 'Browser', speechSupported ? 'Instant live words. Doesn’t work in some browsers (Brave, Chromium, in-app).' : 'Not available in this browser.'],
+      ['gemini', 'Gemini', ai.hasKey() ? 'Smartest: context-aware punctuation, Hinglish, names. Words appear after each pause.' : 'Needs your free Gemini key (Settings).'],
+      ['offline', 'Offline', 'Whisper model in your browser. Private, no key. One-time download; slower on phones.'],
+    ];
+    openSheet('Speech engine', `<div class="tools" style="margin-top:14px">${opts.map(([k, l, d], i) => `<button class="tool" data-e="${k}" ${(k === 'browser' && !speechSupported) || (k === 'gemini' && !ai.hasKey()) ? 'disabled style="opacity:.4"' : ''}><span class="n">${pad(i + 1)}</span><span class="l">${l}${S.engine === k ? ' <span class="red">●</span>' : ''}<br><span class="help">${d}</span></span>${icon(k === 'offline' ? 'download' : k === 'gemini' ? 'spark' : 'mic')}</button>`).join('')}</div>
+      <p class="help" style="margin-top:14px">Auto mode picks for you and remembers if browser speech failed on this device. Change the default in Settings → Voice input.</p>`,
+    root => $$('[data-e]', root).forEach(b => b.onclick = () => {
+      closeSheet();
+      if (b.dataset.e === 'browser') localStorage.removeItem('nai.sttBroken');
+      if (S.state === 'idle') { S.engine = b.dataset.e; paintHint(); prepareOffline(); return; }
+      if (b.dataset.e === 'browser') return toast('Switch back to Browser before you start recording.');
+      switchEngine(b.dataset.e, '');
+    }));
   }
 
   $('#mainBtn').onclick = () => S.state === 'idle' ? start() : finish();
   $('#pauseBtn').onclick = pause;
   $('#discardBtn').onclick = discard;
+  $('#engBtn').onclick = chooseEngine;
   $('#helpBtn').onclick = () => $('#cmdHelp').classList.toggle('show');
-  const ti = $('#typeInstead'); if (ti) ti.onclick = async e => { e.preventDefault(); const n = store.newNote({ blocks: [blk('p')] }); await store.saveNote(n); go('#/note/' + n.id); };
   $$('.chip', studio).forEach(c => {
     // pointerdown so the tap registers instantly, even mid-word
     c.addEventListener('pointerdown', e => { e.preventDefault(); press(c.dataset.k, c.dataset.v, c); });
     c.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); press(c.dataset.k, c.dataset.v, c); } });
   });
   function press(k, v, el) {
+    // cut the words spoken so far into their own piece, so the symbol lands right after them
+    if (chunked() && S.listener && k !== 'undo') S.listener.flush();
     dict.action(k, v);
     if (navigator.vibrate) try { navigator.vibrate(8); } catch {}
     if (el) { el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 140); }
@@ -455,9 +565,10 @@ async function Record(params) {
   cleanup = async () => {
     document.removeEventListener('keydown', onKey, true);
     if (S.state === 'live' || S.state === 'paused') await finish({ silent: true });
-    clearInterval(S.timer); dict.abort(); closeMic(); wave.destroy();
+    clearInterval(S.timer); clearInterval(S.watch); dict.abort(); closeMic(); wave.destroy();
   };
-  if (params.go && speechSupported) start();
+  if (S.engine === 'offline') prepareOffline();
+  if (params.go) start();
 }
 
 // ---------- processing sequence ----------
@@ -1033,7 +1144,10 @@ async function openSettings(focus) {
       <div class="field"><label for="lg">Dictation language</label><select class="input" id="lg">${langs.map(([v, l]) => `<option value="${v}" ${s.lang === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
       ${sw('spokenCommands', 'Spoken commands', 'say “comma”, “new line”, “next point”, “checkbox”…')}
       ${sw('keepAudio', 'Live waveform & keep original audio', 'turn off if dictation stops on your phone')}
-      <button class="btn sm ghost" id="resetShare" style="margin:6px 0 14px">Re-check mic sharing</button>
+      <div class="field" style="margin-top:12px"><span class="lbl">Speech engine</span><div class="seg" id="sttSeg">${[['auto', 'Auto'], ['browser', 'Browser'], ['gemini', 'Gemini'], ['offline', 'Offline']].map(([v, l]) => `<button data-stt="${v}" class="${(s.sttEngine || 'auto') === v ? 'on' : ''}">${l}</button>`).join('')}</div>
+        <p class="help">Auto starts with the browser’s live speech and switches by itself if it fails or goes quiet. Gemini is the smartest (context, punctuation, Hinglish). Offline runs Whisper in your browser, no key.</p></div>
+      <div class="field"><label for="om">Offline model</label><select class="input" id="om">${[['', 'Auto — tiny on phones, base on laptops'], ['tiny', 'Tiny · ~40 MB · fastest'], ['base', 'Base · ~80 MB · more accurate']].map(([v, l]) => `<option value="${v}" ${(s.sttOffline || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <button class="btn sm ghost" id="resetShare" style="margin:6px 0 14px">Retry browser speech on this device</button>
     </div>
     <div class="set-sec"><h4><span class="n">03</span>Read aloud</h4>
       <div class="field"><span class="lbl">Voice engine</span><div class="seg" id="eng">${[['device', 'Device'], ['neural', 'Neural'], ['gemini', 'Gemini']].map(([v, l]) => `<button data-eng="${v}" class="${s.ttsEngine === v ? 'on' : ''}">${l}</button>`).join('')}</div>
@@ -1056,7 +1170,7 @@ async function openSettings(focus) {
       <p class="help">Everything lives on this device (${(usage / 1048576).toFixed(1)} MB used). Export regularly to keep a backup.</p>
       <div class="row gap" style="margin:12px 0 16px;flex-wrap:wrap"><button class="btn ghost sm" id="exp">${icon('download')} Export all</button><label class="btn ghost sm" style="cursor:pointer">${icon('upload')} Import<input type="file" id="imp" accept="application/json,.json" hidden></label><button class="btn danger sm" id="wipe">${icon('trash')} Erase everything</button></div>
     </div>
-    <p class="help" style="padding:18px 0 0">${seal('sm')} &nbsp;Nothing AI · v1.0 · speak freely, think clearly, keep everything.</p>
+    <p class="help" style="padding:18px 0 0">${seal('sm')} &nbsp;Noteeng AI · v1.1 · speak freely, think clearly, keep everything.</p>
   `, root => bindSettings(root, voices));
   if (focus === 'intel') setTimeout(() => $('#gk')?.focus(), 400);
 }
@@ -1090,7 +1204,9 @@ function bindSettings(root, voices) {
   $('#tm', root).onchange = e => setSetting('textModel', e.target.value);
   $('#lg', root).onchange = e => setSetting('lang', e.target.value);
   $('#dl', root).onchange = e => setSetting('ttsDelivery', e.target.value);
-  $('#resetShare', root).onclick = () => { localStorage.removeItem('nai.nomicshare'); toast('Will try the live waveform again next recording'); };
+  $('#resetShare', root).onclick = () => { localStorage.removeItem('nai.nomicshare'); localStorage.removeItem('nai.sttBroken'); toast('Auto will try browser speech first again'); };
+  $$('[data-stt]', root).forEach(b => b.onclick = () => { setSetting('sttEngine', b.dataset.stt); $$('[data-stt]', root).forEach(x => x.classList.toggle('on', x === b)); });
+  $('#om', root).onchange = e => setSetting('sttOffline', e.target.value);
   $$('[data-theme]', root).forEach(b => b.onclick = () => { setSetting('theme', b.dataset.theme); $$('[data-theme]', root).forEach(x => x.classList.toggle('on', x === b)); });
 
   const paintEngine = () => {
@@ -1126,7 +1242,7 @@ function bindSettings(root, voices) {
   document.addEventListener('neural-progress', onProg);
   $('#preview', root).onclick = () => reader.play([{ id: '_pv', text: 'Hello. This is how your notes will sound. Take a breath — there’s no rush.' }], 'Voice preview');
 
-  $('#exp', root).onclick = async () => { download(`nothing-ai-backup-${fmtDate(Date.now()).replace(/\./g, '')}.json`, JSON.stringify(await store.exportAll(), null, 1), 'application/json'); };
+  $('#exp', root).onclick = async () => { download(`noteeng-ai-backup-${fmtDate(Date.now()).replace(/\./g, '')}.json`, JSON.stringify(await store.exportAll(), null, 1), 'application/json'); };
   $('#imp', root).onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
     try { const n = await store.importAll(JSON.parse(await f.text())); toast(`Imported ${n} notes`, 'ok'); closeSheet(); route(); }

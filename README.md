@@ -1,4 +1,4 @@
-# Noting AI
+# Noteeng AI
 
 **Speak freely. Think clearly. Keep everything.**
 
@@ -7,6 +7,7 @@ A quiet voice notebook. It's an installable web app (PWA) that looks like a type
 ## What it does
 
 - **Structured dictation.** Live speech-to-text with a symbol dock: `.` `,` `?` `!` `↵` `¶` `1.` `•` `☐` `H` `“` `⌫`. If you tap a symbol mid-sentence, it lands right after the words heard so far. Tap `1.` to start a numbered list and the chip turns into `2.` for the next item. You can also say “next” or “number two”.
+- **Speech engines that don't give up.** *Browser* (instant live words in Chrome, Edge and Safari), *Gemini* (cuts your speech at natural pauses and transcribes each piece with the earlier text as context: smarter punctuation, names, Hinglish), and *Offline* (OpenAI's Whisper running in the browser, no key). In **Auto**, if the browser's speech fails or goes quiet (Brave, Chromium, in-app browsers), recording switches engines mid-sentence without losing words. Symbols you tap still land in the right place while pieces are being transcribed.
 - **Spoken commands.** Say “comma”, “full stop”, “question mark”, “new line”, “new paragraph”, “numbered list”, “bullet point”, “checkbox”, “next point”, “new heading” or “end list”.
 - **Dot-matrix waveform** that reacts to your microphone, plus a staged processing sequence (Listening → Transcribing → Understanding → Organizing → Ready).
 - **Typewriter editor.** Lists continue when you press Enter. Markdown shortcuts work (`1. ` `- ` `[] ` `# ` `> `). Checkboxes animate when you tick them.
@@ -23,7 +24,7 @@ A quiet voice notebook. It's an installable web app (PWA) that looks like a type
 
 ## Setup
 
-1. Open the site in **Chrome or Edge** (Android or desktop). Safari works too. Live dictation needs the Web Speech API.
+1. Open the site in any modern browser. Chrome, Edge and Safari give instant live words. In Brave or Firefox, dictation automatically uses Gemini (with your key) or the offline Whisper model (~40–80 MB, downloaded once). Change it in **Settings → Voice input → Speech engine**.
 2. Get a free API key at https://aistudio.google.com/apikey and paste it into **Settings → Intelligence → Test**. The app finds the newest free Flash model on its own and moves to the next one if a model hits its quota.
 3. Optional: under **Settings → Read aloud → Neural**, download the soft neural voice.
 
@@ -32,13 +33,13 @@ Keyboard (desktop): `R` record · `N` notes · `A` ask · `/` search · `,` sett
 ## Run locally
 
 ```bash
-python3 -m http.server 8000   # then open http://localhost:8000 in Chrome or Edge
+python3 -m http.server 8000   # then open http://localhost:8000
 ```
 
 ## Stack
 
 Plain HTML, CSS and ES modules. There's no build step, so it deploys as-is to GitHub Pages.
-`js/speech.js` (dictation model) · `js/editor.js` (block editor) · `js/ai.js` (Gemini) · `js/tts.js` + `js/kokoro-worker.js` (read aloud) · `js/wave.js` (waveform) · `js/main.js` (screens).
+`js/speech.js` (dictation model + browser engine) · `js/listen.js` (mic + pause detection) · `js/stt.js` + `js/whisper-worker.js` (Gemini / offline engines) · `js/editor.js` (block editor) · `js/ai.js` (Gemini) · `js/tts.js` + `js/kokoro-worker.js` (read aloud) · `js/wave.js` (waveform) · `js/main.js` (screens).
 
 Live at https://pankqx.github.io/notingai/
 

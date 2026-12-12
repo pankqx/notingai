@@ -1,4 +1,4 @@
-# AGENTS.md: Nothing AI (Noting AI) — voice notebook PWA
+# AGENTS.md: Noteeng AI (repo: notingai) — voice notebook PWA
 
 Instructions for AI coding agents (Claude Code, Codex, Cursor, Copilot and others) working in this repository. People can read it too.
 
@@ -10,7 +10,7 @@ Plain HTML, CSS and ES modules, no build step. Installable PWA (`manifest.webman
 
 ## Run it
 ```bash
-python3 -m http.server 8000   # Web Speech API needs Chrome or Edge
+python3 -m http.server 8000   # browser speech: Chrome/Edge; other browsers fall back to Gemini/offline engines
 ```
 
 ## Deploy

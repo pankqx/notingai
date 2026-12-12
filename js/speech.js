@@ -39,6 +39,7 @@ export class Dictation {
     this.undoStack = []; this.forced = null; this.sid = 0;
     this.want = false; this.paused = false; this.rec = null;
     this.restarts = []; this._endWaiters = [];
+    this.queue = []; this._idleWaiters = []; this.lastResult = 0; this.speechAt = 0; this.started = 0;
   }
 
   get cur() { return this.blocks[this.blocks.length - 1]; }
@@ -85,6 +86,13 @@ export class Dictation {
 
   // public: chip taps & keyboard
   action(kind, v) {
+    // chunk engines: if speech is still being transcribed, the tap waits its turn,
+    // so "pizza" + tap 2. + "coke" lands as 1. pizza / 2. coke even if Gemini is slow
+    if (this.queue.length) { this.queue.push({ kind: 'action', a: [kind, v] }); return this.emit(); }
+    this.applyAction(kind, v);
+  }
+
+  applyAction(kind, v) {
     if (kind === 'undo') {
       const prev = this.undoStack.pop();
       if (prev) this.blocks = prev;
@@ -97,6 +105,34 @@ export class Dictation {
     else this.act(v);
     this.emit();
   }
+
+  // ---------- ordered queue for chunk engines (Gemini / offline) ----------
+  enqueue(promise) {
+    const item = { kind: 'text', done: false, text: '' };
+    this.queue.push(item);
+    promise.then(t => { item.text = t || ''; }, () => { item.text = ''; })
+      .finally(() => { item.done = true; this.drain(); });
+    this.emit();
+  }
+  drain() {
+    let changed = false;
+    while (this.queue.length) {
+      const it = this.queue[0];
+      if (it.kind === 'text' && !it.done) break;
+      this.queue.shift(); changed = true;
+      if (it.kind === 'text') { if (it.text) { this.commit(it.text); this.lastResult = Date.now(); } }
+      else this.applyAction(...it.a);
+    }
+    if (changed) this.emit();
+    if (!this.queue.length) this._idleWaiters.splice(0).forEach(f => f());
+  }
+  get pending() { return this.queue.filter(q => q.kind === 'text').length; }
+  idle(timeout = 30000) {
+    if (!this.queue.length) return Promise.resolve();
+    return new Promise(res => { this._idleWaiters.push(res); setTimeout(res, timeout); });
+  }
+  // text written so far, used as context for the next transcription
+  contextText() { return this.blocks.map(b => b.text).join(' ').slice(-400); }
 
   nextLabel() {
     // number the next ordered item would get — shown on the dock
@@ -144,7 +180,7 @@ export class Dictation {
   emit() { this.onUpdate(this); }
 
   // ---------- recognition lifecycle ----------
-  start() { this.want = true; this.paused = false; this._start(); }
+  start() { this.want = true; this.paused = false; this.started = Date.now(); this._start(); }
 
   _start() {
     if (!SR) { this.onError('unsupported'); return; }
@@ -166,6 +202,7 @@ export class Dictation {
         if (this.forced && this.forced.sid === sid && this.forced.words[i]) {
           t = t.trim().split(/\s+/).slice(this.forced.words[i]).join(' ');
         }
+        this.lastResult = Date.now();
         if (r.isFinal) {
           if (this.forced && this.forced.sid === sid) delete this.forced.words[i];
           this.commit(t);
@@ -175,6 +212,7 @@ export class Dictation {
       this.onActivity();
       this.emit();
     };
+    rec.onspeechstart = () => { if (!this.speechAt || this.lastResult > this.speechAt) this.speechAt = Date.now(); };
     rec.onerror = e => {
       if (e.error === 'no-speech' || e.error === 'aborted') return;
       if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { this.want = false; }

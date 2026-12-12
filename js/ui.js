@@ -69,7 +69,7 @@ export function dotSVG(text, { size = 4, gap = 1.6, cls = '', faint = true } = {
 }
 
 export function wordmark() {
-  return `<a class="wordmark" href="#/" aria-label="Nothing AI home">${dotSVG('NOTHING', { size: 3, gap: 1.2 })}<span class="wm-ai">ai</span></a>`;
+  return `<a class="wordmark" href="#/" aria-label="Noteeng AI home">${dotSVG('NOTEENG', { size: 3, gap: 1.2 })}<span class="wm-ai">ai</span></a>`;
 }
 
 export const seal = (cls = '') => `<span class="seal ${cls}" aria-hidden="true">無</span>`;

@@ -1,6 +1,6 @@
 {
-  "name": "Nothing AI",
-  "short_name": "Nothing AI",
+  "name": "Noteeng AI",
+  "short_name": "Noteeng AI",
   "description": "A quiet voice notebook. Speak freely. Think clearly. Keep everything.",
   "start_url": "./",
   "scope": "./",

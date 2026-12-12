@@ -86,7 +86,7 @@ async function post(path, body) {
   return res.json();
 }
 
-const SYSTEM = `You are the quiet editor inside "Nothing AI", a voice note app. Notes are dictated speech, so expect missing punctuation and filler words. Never invent facts. Keep the user's own vocabulary and voice. Reply with JSON only.`;
+const SYSTEM = `You are the quiet editor inside "Noteeng AI", a voice note app. Notes are dictated speech, so expect missing punctuation and filler words. Never invent facts. Keep the user's own vocabulary and voice. Reply with JSON only.`;
 
 export async function json(prompt, { temperature = 0.4 } = {}) {
   return withFallback('text', async model => {
@@ -99,6 +99,27 @@ export async function json(prompt, { temperature = 0.4 } = {}) {
     if (!txt) throw new Error(data.promptFeedback?.blockReason ? 'Blocked: ' + data.promptFeedback.blockReason : 'Empty response');
     try { return JSON.parse(txt.replace(/^```json\s*|```$/g, '')); }
     catch { const m = txt.match(/\{[\s\S]*\}/); if (m) return JSON.parse(m[0]); throw new Error('Could not read AI response'); }
+  });
+}
+
+// Speech → text for one dictated segment. The text written so far is passed as context,
+// so names, spellings and sentence flow stay consistent across segments.
+export async function transcribeAudio(wavB64, { langName = 'English', context = '' } = {}) {
+  const prompt = `Transcribe this audio exactly as spoken. The speaker is dictating a personal note, mostly in ${langName}; they may mix in Hindi, Kannada or other Indian-language words — keep those words, written in Latin script unless the note is in that language's script.
+Rules:
+- Add natural punctuation and capitalisation. Write numbers as digits when they are quantities, times or dates.
+- Drop filler sounds (um, uh, hmm) and false starts, but never change the meaning or add words.
+- The speaker may say formatting commands such as "comma", "full stop", "question mark", "new line", "new paragraph", "next point", "checkbox", "bullet point", "numbered list", "heading". Keep those command words exactly as spoken; do not apply them.
+- If there is no clear speech, return nothing.
+- Output only the transcript text: no quotes, labels or notes.
+${context ? `Text dictated just before this (for context only, do not repeat it): "${context.slice(-400)}"` : ''}`;
+  return withFallback('text', async model => {
+    const data = await post(`models/${model}:generateContent`, {
+      contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'audio/wav', data: wavB64 } }, { text: prompt }] }],
+      generationConfig: { temperature: 0 },
+    });
+    const txt = (data.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('').trim();
+    return txt.replace(/^["“]|["”]$/g, '').replace(/^\s*(transcript|transcription)\s*:\s*/i, '').trim();
   });
 }
 

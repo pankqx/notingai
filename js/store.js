@@ -1,4 +1,4 @@
-// Nothing AI — on-device storage (IndexedDB). Notes, original audio, embeddings.
+// Noteeng AI — on-device storage (IndexedDB). Notes, original audio, embeddings.
 const DB_NAME = 'nothing-ai';
 const DB_VER = 1;
 let dbp = null;
@@ -88,7 +88,7 @@ export async function exportAll() {
 }
 
 export async function importAll(data) {
-  if (!data || !Array.isArray(data.notes)) throw new Error('Not a Nothing AI export file');
+  if (!data || !Array.isArray(data.notes)) throw new Error('Not a Noteeng AI export file');
   let n = 0;
   for (const note of data.notes) {
     if (!note.id || !Array.isArray(note.blocks)) continue;
@@ -111,7 +111,7 @@ export async function storageEstimate() {
 // ---------- settings (localStorage) ----------
 const DEFAULTS = {
   geminiKey: '', textModel: 'auto', autoMeta: true,
-  lang: 'en-IN', spokenCommands: true, keepAudio: true,
+  lang: 'en-IN', spokenCommands: true, keepAudio: true, sttEngine: 'auto', sttOffline: '',
   ttsEngine: 'device', deviceVoice: '', neuralVoice: 'af_heart', geminiVoice: 'Achernar',
   ttsRate: 0.95, ttsPitch: 1, ttsPause: 380, ttsWarmth: 0.55, ttsDelivery: 'soothing',
   theme: 'paper', grain: true, reduceMotion: false, seeded: false,
